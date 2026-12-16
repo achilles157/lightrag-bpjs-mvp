@@ -1,0 +1,21 @@
+# =====================================================================
+#  LightRAG BPJS MVP - dependensi inti (Tahap 3)
+#  Install dengan:  pip install -r requirements.txt
+# =====================================================================
+
+# LightRAG (pipeline ainsert: Full KG + Vector) + klien resmi Google Gemini
+lightrag-hku==1.5.8
+# google-genai HARUS < 3.0.0: lightrag-hku 1.5.8 mensyaratkan >=2.0.0,<3.0.0
+google-genai==2.34.0
+
+# Driver PostgreSQL:
+#   psycopg2-binary -> koneksi sinkron (cek koneksi, maintenance)
+#   asyncpg         -> operasi async yang dipakai LightRAG
+psycopg2-binary
+asyncpg
+
+# Graph storage lokal NetworkXStorage (ringan untuk CPU-only)
+networkx
+
+# Membaca file .env
+python-dotenv

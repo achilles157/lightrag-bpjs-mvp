@@ -1,0 +1,35 @@
+# =====================================================================
+#  LightRAG BPJS MVP - PostgreSQL 16 + ekstensi pgvector (lokal, Docker)
+#  Jalankan dari folder ini : docker compose up -d
+#  Hentikan (data tetap ada): docker compose down
+#  Hapus total + data       : docker compose down -v
+# =====================================================================
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: lightrag-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lightrag_user
+      POSTGRES_PASSWORD: lightrag_pass
+      POSTGRES_DB: lightrag_bpjs
+      TZ: Asia/Jakarta
+    ports:
+      # format: "port_di_Windows : port_di_container"
+      # CATATAN: port 5432 di Windows sudah dipakai PostgreSQL 17 lokal
+      # (service Windows "postgresql-x64-17"), jadi container dipetakan ke port 5433.
+      - "5433:5432"
+    volumes:
+      # data disimpan di named volume 'pgdata' -> tetap aman walau container dihapus
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Docker otomatis memantau kesehatan DB; statusnya terlihat di 'docker compose ps'
+      test: ["CMD-SHELL", "pg_isready -U lightrag_user -d lightrag_bpjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  pgdata:
