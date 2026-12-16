@@ -1,52 +1,58 @@
 # LightRAG BPJS MVP
 
-MVP sistem **LightRAG** untuk korpus regulasi & laporan **BPJS Kesehatan / DJSN**.
-Proyek magang Data Scientist - Tim Agentic AI.
+MVP sistem **LightRAG** untuk korpus regulasi & laporan **BPJS Kesehatan / DJSN**
+- proyek magang Data Scientist, Tim Agentic AI (eksekusi di Lenovo ThinkPad T470s, CPU-only).
 
-## Struktur folder (rapi: kode vs dokumentasi dipisah)
-
-| Path | Isi |
-|---|---|
-| `.env` | Konfigurasi rahasia & koneksi (Gemini API key, PostgreSQL). Tidak di-commit ke Git. |
-| `.gitignore` | Mengabaikan `.env`, `.venv/`, `pgdata/`, cache Python, output pipeline. |
-| `docker-compose.yml` | Menjalankan PostgreSQL 16 + pgvector lewat Docker. |
-| `requirements.txt` | Daftar dependensi Python (dipin versinya). |
-| `scripts/` | Kode bantu (`check_env.py`, ...). |
-| `data/raw/` | Salinan dokumen PDF mentah korpus BPJS/DJSN (bila diperlukan). |
-| `data/processed/` | TARGET output Tahap 4 (dipakai mulai Tahap 4). |
-| `rag_storage/` | Output LightRAG: graph NetworkX, KV store, dll. |
-| `tmp/` | File kerja sementara (gitignored, aman dihapus). |
-| `DOKUMENTASI/` | **Semua materi belajar, catatan, laporan & modul** - lihat `DOKUMENTASI/README.md` |
-
-## Mulai belajar
-
-- Modul interaktif (HTML): `DOKUMENTASI/MODUL_BELAJAR/index.html` - buka di browser, offline.
-- Modul versi Markdown: `DOKUMENTASI/MODUL_MARKDOWN/README.md` - lengkap, Level 0-4 + glosarium + kuis.
-- Versi ringkas satu file: `DOKUMENTASI/MODUL_BELAJAR_LIGHTRAG.html` - untuk dilihat cepat.
+![Blueprint Pipeline LightRAG v4](docs/03_Blueprint_Pipeline_LightRAG_Minimalis_v4.png)
 
 ## Arsitektur (v4, disetujui mentor)
 
 - Satu pipeline `LightRAG.ainsert()` : **Full Knowledge Graph + Vector** (tanpa bypass Vector-Only).
-- PostgreSQL 16 + pgvector (Docker) untuk `PGKVStorage`, `PGVectorStorage`, `PGDocStatusStorage`
-  -> mendukung mekanisme **Checkpoint & Resume** antar batch.
-- Graph storage lokal **NetworkXStorage** (ringan untuk CPU-only; bisa dibuka di WebUI LightRAG port 9621).
+- PostgreSQL 16 + pgvector (Docker, TANPA Apache AGE) untuk `PGKVStorage`, `PGVectorStorage`,
+  dan `PGDocStatusStorage` -> mendukung mekanisme **Checkpoint & Resume** antar batch.
+- Graph storage memakai **NetworkXStorage** lokal (`rag_storage/`) - ringan untuk CPU-only,
+  dan bisa dibuka di WebUI LightRAG port `9621`.
 - LLM & Embedding: **Google Gemini API** (AI Studio), mode hemat kuota
   (`entity_extract_max_gleaning=0`, konkurensi rendah 1-2, exponential backoff untuk error 429).
+- Pipeline ekstraksi (Tahap 4): **Docling CPU** (`do_ocr=False`) + deteksi layout/chart/figure
+  + VLM selektif + header-preserving table chunking (delimiter `<!-- CHUNK_BOUNDARY -->`).
 
-## Langkah setup (dijalankan dari folder ini)
+## Isi repositori
 
-**1) Isi API key Gemini** di file `.env` (dapatkan di https://aistudio.google.com/apikey).
+| Path | Isi |
+|---|---|
+| `docker-compose.yml` | Service PostgreSQL 16 + pgvector (port host **5433** -> container 5432) |
+| `requirements.txt` | Dependensi Python (versi dipin; `lightrag-hku==1.5.8`, `google-genai==2.34.0`) |
+| `.env.example` | Template konfigurasi. Kredensial asli ada di `.env` (tidak di-commit ke Git) |
+| `docs/` | Gambar blueprint pipeline |
+| `scripts/check_env.py` | Verifikasi koneksi: PostgreSQL, ekstensi vector, Gemini LLM & Embedding |
+| `scripts/extract_iterasi1.py` | Pipeline ekstraksi & preprocessing korpus - mode `probe` / `test` / `run` |
+| `scripts/download_docling_models.py` | Unduh model AI Docling (retry + resume progres) |
+| `scripts/benchmark_vlm.py`, `scripts/probe_vlm_model.py` | Uji banding kualitas & latency model VLM |
+| `data/processed/` | Output Tahap 4 (markdown bersih, `batch_manifest.json`, `figures/`) - terisi saat pipeline dijalankan |
+| `data/raw/` | Salinan dokumen PDF mentah (bila diperlukan) |
+| `rag_storage/` | Working dir LightRAG (graph NetworkX + KV/Vector lokal) - terisi mulai Tahap 5 |
 
-**2) Nyalakan database PostgreSQL** (pastikan Docker Desktop sudah berjalan).
-Catatan: port 5432 di Windows sudah dipakai PostgreSQL 17 lokal (MagangHub),
-jadi container Docker dipetakan ke port host **5433** (di dalam container tetap 5432).
+## Setup (urutan)
+
+**1) Konfigurasi** - salin template, lalu isi kredensial:
+
+```
+cp .env.example .env
+# isi GEMINI_API_KEY (https://aistudio.google.com/apikey) dan kredensial PostgreSQL
+```
+
+**2) Nyalakan database PostgreSQL** (pastikan Docker Desktop berjalan):
 
 ```
 docker compose up -d
 docker compose exec postgres psql -U lightrag_user -d lightrag_bpjs -c "CREATE EXTENSION IF NOT EXISTS vector;"
 ```
 
-**3) Buat virtual environment Python & instal dependensi:**
+> Catatan: port host dipetakan ke **5433** karena 5432 sudah dipakai PostgreSQL lain
+> pada mesin pengembangan (solusi mengikuti tabel troubleshooting modul proyek).
+
+**3) Buat virtual environment & instal dependensi:**
 
 ```
 python -m venv .venv
@@ -55,18 +61,30 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-**4) Verifikasi koneksi (PostgreSQL, pgvector, Gemini LLM & Embedding):**
+**4) Verifikasi koneksi** (PostgreSQL, pgvector, Gemini LLM & Embedding):
 
 ```
 python scripts/check_env.py
 ```
 
-## Status & tahap berikutnya
+**5) Pipeline ekstraksi Tahap 4** (butuh kredensial + model Docling terunduh):
 
-- **Tahap 3** (setup environment & verifikasi koneksi): SELESAI - check_env 6/6 tes hijau.
-- **Tahap 4** (SELESAI Selasa 16 Des 2026): extraction layer - Docling CPU (do_ocr=False) +
-  layout/chart detection + VLM selektif (gemini-3.5-flash-lite, cadangan 3.1-flash-lite) + header-preserving
-  table chunking. Hasil: 7/8 dokumen EXTRACTED + Permenkes PARTIAL_EXTRACTED (81/721 hal, sisa
-  QUEUED_NEXT_BATCH). Detail: data/processed/batch_manifest.json + benchmark_tahap4.md + DOKUMENTASI/LAPORAN_PENGEMBANGAN_2026-12-16.md.
-- **Kamis 17 Des**: integrasi LightRAG + 4 storage, indeks penuh Iterasi 1, uji mode hybrid/mix di WebUI 9621.
-- **Jumat 18 Des (Checkpoint 1)**: Golden QA 15-20 soal, evaluasi 5 mode query, laporan ke mentor.
+```
+python scripts/download_docling_models.py
+python scripts/extract_iterasi1.py probe     # inventaris korpus + deteksi batas dokumen
+python scripts/extract_iterasi1.py test      # uji pra-batch (file kecil + chart + tabel)
+python scripts/extract_iterasi1.py run       # batch penuh sesuai cakupan Iterasi 1
+```
+
+## Status
+
+- **Tahap 1-3** (environment, database, verifikasi koneksi): SELESAI - check_env 6/6 tes hijau.
+- **Tahap 4** (ekstraksi & preprocessing korpus Iterasi 1): SELESAI - 7/8 dokumen `EXTRACTED`
+  + Permenkes 3/2023 `PARTIAL_EXTRACTED` (81/721 halaman; sisa dicatat `QUEUED_NEXT_BATCH`).
+- **Tahap 5** (`LightRAG.ainsert()` + WebUI :9621): menunggu arahan mentor/lead.
+
+---
+
+> Korpus PDF, laporan progres, dan modul belajar **tidak disertakan** di repositori ini
+> (berada di workspace lokal: ukuran besar dan memuat dokumen berhak cipta).
+
