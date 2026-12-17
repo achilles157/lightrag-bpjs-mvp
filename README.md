@@ -22,7 +22,8 @@ MVP sistem **LightRAG** untuk korpus regulasi & laporan **BPJS Kesehatan / DJSN*
 | Path | Isi |
 |---|---|
 | `docker-compose.yml` | Service PostgreSQL 16 + pgvector (port host **5433** -> container 5432) |
-| `requirements.txt` | Dependensi Python (versi dipin; `lightrag-hku==1.5.8`, `google-genai==2.34.0`) |
+| `requirements.txt` | Dependensi inti LightRAG (versi dipin; `lightrag-hku==1.5.8`, `google-genai==2.34.0`) |
+| `requirements-extraction.txt` | Dependensi tambahan Tahap 4 (`docling==2.159.0`, `torch==2.15.0+cpu`, `pypdfium2`, `pillow`, `pandas`, `httpx`) - dipisah agar pengguna LightRAG saja tidak perlu mengunduh Torch |
 | `.env.example` | Template konfigurasi. Kredensial asli ada di `.env` (tidak di-commit ke Git) |
 | `docs/` | Gambar blueprint pipeline |
 | `scripts/check_env.py` | Verifikasi koneksi: PostgreSQL, ekstensi vector, Gemini LLM & Embedding |
@@ -58,7 +59,9 @@ docker compose exec postgres psql -U lightrag_user -d lightrag_bpjs -c "CREATE E
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements.txt              # inti LightRAG (wajib)
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # hemat ~2 GB: versi CPU
+pip install -r requirements-extraction.txt  # khusus pipeline ekstraksi Tahap 4
 ```
 
 **4) Verifikasi koneksi** (PostgreSQL, pgvector, Gemini LLM & Embedding):

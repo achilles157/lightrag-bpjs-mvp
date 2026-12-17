@@ -1,6 +1,8 @@
 # =====================================================================
-#  LightRAG BPJS MVP - dependensi inti (Tahap 3)
+#  LightRAG BPJS MVP - dependensi inti LightRAG (Tahap 3)
 #  Install dengan:  pip install -r requirements.txt
+#  Untuk pipeline ekstraksi Tahap 4 (Docling + torch CPU), lihat juga:
+#  requirements-extraction.txt (dipisah supaya tidak memaksa unduh Torch).
 # =====================================================================
 
 # LightRAG (pipeline ainsert: Full KG + Vector) + klien resmi Google Gemini

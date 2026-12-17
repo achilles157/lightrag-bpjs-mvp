@@ -1,0 +1,34 @@
+# =====================================================================
+# LightRAG BPJS MVP - dependensi TAMBAHAN untuk Tahap 4 (ekstraksi korpus).
+# Dipisah dari requirements.txt supaya orang yang hanya ingin menjalankan
+# LightRAG (Tahap 5) tidak perlu mengunduh Torch (~2 GB).
+#
+# Urutan pasang:
+#   pip install -r requirements.txt
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU-only, hemat ~2 GB
+#   pip install -r requirements-extraction.txt
+#
+# Catatan: baris torch==2.15.0+cpu memang HARUS memakai index CPU PyTorch
+# di atas - kalau pip protes 'Could not find a version', jalankan dulu
+# perintah index CPU-nya (bukan dilewati).
+# =====================================================================
+
+# --- Parser PDF + AI layout/table structure (berjalan di CPU) ---
+docling==2.159.0
+
+# --- Render PDF & akses teks per halaman (dipakai Docling + scan batas dokumen) ---
+pypdfium2==5.15.2
+
+# --- Manipulasi gambar: crop blok chart/figure sebelum dikirim ke VLM ---
+pillow==13.0.0
+
+# --- Tabel: header-preserving chunking membaca tabel sebagai DataFrame ---
+pandas==3.1.2
+
+# --- Backbone model layout/table (WAJIB versi CPU - hemat ~2 GB vs build CUDA) ---
+torch==2.15.0+cpu
+
+# --- Klien HTTP untuk jalur VLM NVIDIA opsional (skrip benchmark_vlm/probe_vlm_model).
+#     Jalur Gemini tidak memerlukannya; ada fallback urllib bila tidak dipasang. ---
+httpx==0.29.0
+
