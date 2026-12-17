@@ -27,6 +27,10 @@ MVP sistem **LightRAG** untuk korpus regulasi & laporan **BPJS Kesehatan / DJSN*
 | `.env.example` | Template konfigurasi. Kredensial asli ada di `.env` (tidak di-commit ke Git) |
 | `docs/` | Gambar blueprint pipeline |
 | `scripts/check_env.py` | Verifikasi koneksi: PostgreSQL, ekstensi vector, Gemini LLM & Embedding |
+| `src/rag_engine.py` | Mesin inti Tahap 5: `create_rag()` (3 storage PG + NetworkX), wrapper Gemini (LLM `gemini-3.5-flash-lite`, embedding `gemini-embedding-001` 1536d + L2), key-pool 3 API key rotasi + cooling 429, TPM guard & pacing, prompt domain + `STRICT_GROUNDING_PROMPT` |
+| `src/ingest_iter1.py` | Indexing penuh Iterasi 1 (`LightRAG.ainsert()`), resumable, doc-id = md5(nama file), rebalance tabel berheader |
+| `src/recover_tahap5.py` | Pemulihan bila run terputus: hapus penanda `dup-*`, reset failed/processing -> pending, lalu jalankan pipeline (tanpa insert ulang) |
+| `src/verify_tahap5.py` | Verifikasi Tahap 5: statistik PG (tabel + dimensi vektor), statistik graf `.graphml`, 3 query uji (hybrid & mix) + laporan markdown |
 | `scripts/extract_iterasi1.py` | Pipeline ekstraksi & preprocessing korpus - mode `probe` / `test` / `run` |
 | `scripts/download_docling_models.py` | Unduh model AI Docling (retry + resume progres) |
 | `scripts/benchmark_vlm.py`, `scripts/probe_vlm_model.py` | Uji banding kualitas & latency model VLM |
@@ -60,6 +64,7 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt              # inti LightRAG (wajib)
+pip install "lightrag-hku[api]==1.5.8"   # hanya bila ingin WebUI :9621 (fastapi/uvicorn)
 pip install torch --index-url https://download.pytorch.org/whl/cpu   # hemat ~2 GB: versi CPU
 pip install -r requirements-extraction.txt  # khusus pipeline ekstraksi Tahap 4
 ```
@@ -84,7 +89,11 @@ python scripts/extract_iterasi1.py run       # batch penuh sesuai cakupan Iteras
 - **Tahap 1-3** (environment, database, verifikasi koneksi): SELESAI - check_env 6/6 tes hijau.
 - **Tahap 4** (ekstraksi & preprocessing korpus Iterasi 1): SELESAI - 7/8 dokumen `EXTRACTED`
   + Permenkes 3/2023 `PARTIAL_EXTRACTED` (81/721 halaman; sisa dicatat `QUEUED_NEXT_BATCH`).
-- **Tahap 5** (`LightRAG.ainsert()` + WebUI :9621): menunggu arahan mentor/lead.
+- **Tahap 5** (indexing LightRAG Iterasi 1): SELESAI - **9/9 dokumen PROCESSED** (37 menit, runtime 17 Des 2026),
+  graf NetworkX 1.329 node / 1.397 edge, semua vektor 1536d, 0 baris `dup-*`. Verifikasi query & statistik:
+  `DOKUMENTASI/LAPORAN_VERIFIKASI_TAHAP_5_2026-12-17.md`.
+  Catatan: query naratif hybrid/mix masih sering menolak tarif eksak (entitas tarif ter-retrieve namun terpotong pada
+  batas konteks) -> dilaporkan ke lead/mentor, belum diubah tanpa persetujuan.
 
 ---
 

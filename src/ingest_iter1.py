@@ -151,5 +151,6 @@ async def main() -> None:
     print(f"=== TOTAL {time.time() - t_all:.1f}s ===", flush=True)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
 
