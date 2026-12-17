@@ -48,46 +48,80 @@ def doc_id_for(name: str) -> str:
     return "doc-" + hashlib.md5(name.encode("utf-8")).hexdigest()
 
 
+_TOKENIZER = None
+
+
+def _get_tokenizer():
+    global _TOKENIZER
+    if _TOKENIZER is None:
+        try:
+            from lightrag.utils import TiktokenTokenizer
+            _TOKENIZER = TiktokenTokenizer()
+        except Exception:
+            _TOKENIZER = False
+    return _TOKENIZER
+
+
 def est_tokens(s: str) -> int:
-    return len(s) // 4
+    """Hitung token akurat memakai TiktokenTokenizer LightRAG (fallback: len // 2)."""
+    tok = _get_tokenizer()
+    if tok:
+        return len(tok.encode(s))
+    return len(s) // 2
 
 
-def rebalance_chunks(text: str, max_tokens: int = 1100) -> str:
-    """Pecah potongan delimiter yang terlalu panjang (tabel berheader) menjadi
-    sub-potongan dengan header kolom yang DIULANG, supaya F-chunker LightRAG
-    tidak memutus tabel di tengah dan header tetap ada di setiap bagian."""
+def _is_table_sep(line: str) -> bool:
+    s = line.strip()
+    if "|" not in s:
+        return False
+    polos = s.replace("|", "").replace("-", "").replace(":", "").replace(" ", "")
+    return polos == "" and "-" in s
+
+
+def rebalance_chunks(text: str, max_tokens: int = 950) -> str:
+    """Pecah potongan delimiter tabel berheader yang melebihi max_tokens (tiktoken)
+    menjadi sub-potongan dengan caption + header kolom DIULANG, sambil memisahkan
+    teks narasi sesudah tabel agar tidak pernah tertempeli header tabel."""
     parts = text.split(CHUNK_BOUNDARY)
     hasil = []
     for part in parts:
         s = part.strip(chr(10))
         if not s.strip():
             continue
-        if est_tokens(s) <= max_tokens or not s.lstrip().startswith("|"):
-            hasil.append(s)
-            continue
         lines = s.split(chr(10))
         idx = 0
         while idx < len(lines) and not lines[idx].lstrip().startswith("|"):
             idx += 1
+        # Hanya proses sebagai tabel bila benar-benar ada baris | + separator |---|
+        if idx + 1 >= len(lines) or not _is_table_sep(lines[idx + 1]):
+            hasil.append(s)
+            continue
+        t_end = idx + 2
+        while t_end < len(lines) and lines[t_end].lstrip().startswith("|"):
+            t_end += 1
         pre = lines[:idx]
-        header = []
-        j = idx
-        while j < len(lines):
-            header.append(lines[j])
-            polos = lines[j].replace("|", "").replace("-", "").replace(":", "").replace(" ", "")
-            if polos == "":
-                j += 1
-                break
-            j += 1
-        data = lines[j:]
-        cur = []
-        for row in data:
-            cur.append(row)
-            if est_tokens(chr(10).join(pre + header + cur)) >= max_tokens:
+        header = lines[idx : idx + 2]
+        data = lines[idx + 2 : t_end]
+        post = lines[t_end:]
+
+        table_block = chr(10).join(pre + header + data)
+        if est_tokens(table_block) <= max_tokens or not data:
+            hasil.append(table_block)
+        else:
+            cur: list[str] = []
+            for row in data:
+                candidate = chr(10).join(pre + header + cur + [row])
+                if cur and est_tokens(candidate) > max_tokens:
+                    hasil.append(chr(10).join(pre + header + cur))
+                    cur = [row]
+                else:
+                    cur.append(row)
+            if cur:
                 hasil.append(chr(10).join(pre + header + cur))
-                cur = []
-        if cur:
-            hasil.append(chr(10).join(pre + header + cur))
+
+        post_text = chr(10).join(post).strip()
+        if post_text:
+            hasil.append(post_text)
     return (chr(10) + CHUNK_BOUNDARY + chr(10)).join(hasil)
 
 

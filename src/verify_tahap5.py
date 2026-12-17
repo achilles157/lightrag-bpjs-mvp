@@ -131,8 +131,7 @@ async def jalankan_query() -> str:
                 print(f"[query] {kunci} | mode={mode} ...", flush=True)
                 jawab = await rag.aquery(
                     soal,
-                    param=QueryParam(mode=mode),
-                    system_prompt=STRICT_GROUNDING_PROMPT,
+                    param=QueryParam(mode=mode, user_prompt=STRICT_GROUNDING_PROMPT),
                 )
                 hasil.append((f"{kunci} (mode={mode})", soal, jawab))
                 print(f"[query] {kunci} | mode={mode} selesai ({len(jawab)} karakter)", flush=True)
@@ -167,7 +166,10 @@ async def main() -> None:
     print(bagian_q)
 
     LAPORAN_DIR.mkdir(exist_ok=True)
-    berkas = LAPORAN_DIR / f"LAPORAN_VERIFIKASI_TAHAP_5_{datetime.now().strftime('%Y-%m-%d')}.md"
+    tgl = datetime.now().strftime("%Y-%m-%d")
+    berkas = LAPORAN_DIR / f"LAPORAN_VERIFIKASI_TAHAP_5_{tgl}.md"
+    if berkas.exists():
+        berkas = LAPORAN_DIR / f"LAPORAN_VERIFIKASI_TAHAP_5_{datetime.now().strftime('%Y-%m-%d_%H%M%S')}.md"
     isi = [
         "# Laporan Verifikasi Tahap 5 - Indexing Iterasi 1",
         "",
@@ -187,4 +189,5 @@ async def main() -> None:
     print(f"=== LAPORAN DITULIS: {berkas} ===", flush=True)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

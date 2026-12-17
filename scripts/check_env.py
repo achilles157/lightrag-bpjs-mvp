@@ -45,7 +45,7 @@ try:
 
     host = os.getenv("POSTGRES_HOST", "localhost")
     port = int(os.getenv("POSTGRES_PORT", "5433"))
-    dbname = os.getenv("POSTGRES_DB", "lightrag_bpjs")
+    dbname = os.getenv("POSTGRES_DATABASE") or os.getenv("POSTGRES_DB", "lightrag_bpjs")
     user = os.getenv("POSTGRES_USER", "lightrag_user")
     password = os.getenv("POSTGRES_PASSWORD", "lightrag_pass")
 
@@ -70,6 +70,14 @@ except Exception as e:
 print()
 print("[2/3 + 3/3] Ping Gemini LLM + Gemini Embedding")
 api_key = os.getenv("GEMINI_API_KEY", "").strip()
+pool_keys = [
+    os.getenv(k, "").strip()
+    for k in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3")
+    if os.getenv(k, "").strip()
+]
+if pool_keys:
+    unik = len(set(pool_keys))
+    print(f"         [info] key-pool Gemini terkonfigurasi: {len(pool_keys)} slot ({unik} unik)")
 client = None
 if not api_key:
     lapor("GEMINI_API_KEY", False, "belum diisi di .env - ambil di https://aistudio.google.com/apikey")
@@ -85,7 +93,7 @@ else:
 
 if client is not None:
     try:
-        model_llm = os.getenv("LLM_MODEL", "").strip() or "gemini-2.5-flash"
+        model_llm = os.getenv("LLM_MODEL", "").strip() or "gemini-3.5-flash-lite"
         t0 = time.time()
         resp = client.models.generate_content(model=model_llm, contents="Jawab satu kata: OK")
         dt = time.time() - t0
@@ -96,13 +104,19 @@ if client is not None:
         cetak_daftar_model(client)
         print("         Petunjuk: 429/RESOURCE_EXHAUSTED = kuota/rate limit; tunggu 1-2 menit lalu ulangi")
     try:
+        from google.genai import types
         model_emb = os.getenv("EMBEDDING_MODEL", "").strip() or "gemini-embedding-001"
+        emb_dim = int(os.getenv("EMBEDDING_DIM", "1536"))
         t0 = time.time()
-        resp = client.models.embed_content(model=model_emb, contents="Tes koneksi embedding LightRAG BPJS")
+        resp = client.models.embed_content(
+            model=model_emb,
+            contents="Tes koneksi embedding LightRAG BPJS",
+            config=types.EmbedContentConfig(output_dimensionality=emb_dim),
+        )
         dt = time.time() - t0
         vektor = resp.embeddings[0].values
         lapor("Gemini Embedding", True, "model " + model_emb + " OK, dimensi vektor = " + str(len(vektor)) + " (" + ("%.2fs" % dt) + ")")
-        print("         Catatan: embedding_dim di konfigurasi LightRAG Tahap 4 harus = " + str(len(vektor)))
+        print("         Catatan: embedding_dim di EmbeddingFunc (Tahap 5) = " + str(len(vektor)) + " (harus konsisten dengan kolom pgvector)")
     except Exception as e:
         lapor("Gemini Embedding", False, type(e).__name__ + ": " + str(e)[:200])
         cetak_daftar_model(client)

@@ -20,7 +20,10 @@ Catatan API (diverifikasi ke source .venv/Lib/site-packages/lightrag/):
 - LightRAG(kv_storage=..., vector_storage=..., doc_status_storage=..., graph_storage=...)
 - LightRAG.ainsert(text, split_by_character=..., split_by_character_only=False, file_paths=[...])
   -> chunker F: pecah by-delimiter dulu, baru by-token bila chunk > token limit.
-- LightRAG.query(q, param, system_prompt=...) menerima system prompt kustom.
+- LightRAG.aquery(q, param=QueryParam(mode=..., user_prompt=...)) menyuntikkan aturan
+  kustom ke slot {user_prompt} pada template rag_response/naive_rag_response TANPA
+  menghapus {context_data}/{content_data}. (Mengoper system_prompt=... tanpa
+  placeholder {context_data}/{content_data} akan membuang konteks retrieval!)
 - Storage PG membaca env POSTGRES_USER/PASSWORD/DATABASE (BUKAN POSTGRES_DB) + HOST/PORT.
 """
 from __future__ import annotations
@@ -53,9 +56,21 @@ LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3
 EMBED_BATCH = 4           # potongan kecil per panggilan (aman dari TPM 30K/menit)
 MAX_RETRIES = 8
 
-_llm_lock = asyncio.Lock()      # pacing LLM: jarak minimal antar-panggilan (RPM 15)
-_llm_last = [0.0]
-LLM_MIN_INTERVAL = 4.2        # detik -> maksimal ~14 panggilan/menit per key (aman di bawah 15 RPM)
+_llm_locks: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
+_llm_last_by_key: dict[str, float] = {}
+_llm_global_last = [0.0]
+LLM_MIN_INTERVAL = 4.2        # detik per key -> <=14 RPM per project (aman di bawah 15 RPM)
+LLM_GLOBAL_GAP = 0.5          # jeda minimal antar panggilan lintas key
+
+
+def _get_lock(pool: dict[asyncio.AbstractEventLoop, asyncio.Lock]) -> asyncio.Lock:
+    """Ambil/buat asyncio.Lock terikat event loop aktif agar aman lintas asyncio.run()."""
+    loop = asyncio.get_running_loop()
+    lock = pool.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        pool[loop] = lock
+    return lock
 
 # --- Pool API key: kuota Gemini dihitung per-project, jadi key dari project
 #     berbeda punya bucket kuota sendiri. Rotasi round-robin + cooling saat 429.
@@ -90,7 +105,7 @@ def next_key() -> str:
         _key_idx[0] += 1
         if _key_cool_until.get(k, 0.0) <= now:
             return k
-    return GEMINI_KEYS[0]
+    return min(GEMINI_KEYS, key=lambda k: _key_cool_until.get(k, 0.0))
 
 
 def cool_key(key: str, seconds: float = 65.0) -> None:
@@ -101,6 +116,7 @@ def cool_key(key: str, seconds: float = 65.0) -> None:
 # --- TPM guard untuk embedding: kuota free tier = 30K token/menit per project.
 #     Chunk tabel bisa ~1100 token; tanpa guard, burst mudah melewati TPM walau
 #     jumlah request di bawah RPM. Kita batasi ~25K token per jendela 60 detik.
+_emb_locks: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
 _emb_win: list[list[float]] = []      # [waktu_mulai, perkiraan_token]
 _emb_last = [0.0]
 EMB_TPM_LIMIT = 25000
@@ -108,26 +124,22 @@ EMB_MIN_INTERVAL = 1.2                # detik antar-panggilan (jaga RPM)
 
 
 async def _pace_embed(tokens: int) -> None:
-    now = time.time()
-    _emb_win[:] = [w for w in _emb_win if now - w[0] < 62.0]
-    used = 0.0
-    for w in _emb_win:
-        used += w[1]
-    if _emb_win and used + tokens > EMB_TPM_LIMIT:
-        oldest = 0.0
-        for w in _emb_win:
-            if oldest == 0.0 or w[0] < oldest:
-                oldest = w[0]
-        wait = 62.0 - (time.time() - oldest)
-        if wait > 0:
-            print(f"  [embed-pace] TPM guard: tunggu {wait:.0f}s", flush=True)
-            await asyncio.sleep(wait)
-        _emb_win[:] = [w for w in _emb_win if time.time() - w[0] < 62.0]
-    gap = time.time() - _emb_last[0]
-    if gap < EMB_MIN_INTERVAL:
-        await asyncio.sleep(EMB_MIN_INTERVAL - gap)
-    _emb_last[0] = time.time()
-    _emb_win.append([time.time(), float(tokens)])
+    async with _get_lock(_emb_locks):
+        now = time.time()
+        _emb_win[:] = [w for w in _emb_win if now - w[0] < 62.0]
+        used = sum(w[1] for w in _emb_win)
+        if _emb_win and used + tokens > EMB_TPM_LIMIT:
+            oldest = min(w[0] for w in _emb_win)
+            wait = 62.0 - (time.time() - oldest)
+            if wait > 0:
+                print(f"  [embed-pace] TPM guard: tunggu {wait:.0f}s", flush=True)
+                await asyncio.sleep(wait)
+            _emb_win[:] = [w for w in _emb_win if time.time() - w[0] < 62.0]
+        gap = time.time() - _emb_last[0]
+        if gap < EMB_MIN_INTERVAL:
+            await asyncio.sleep(EMB_MIN_INTERVAL - gap)
+        _emb_last[0] = time.time()
+        _emb_win.append([time.time(), float(tokens)])
 
 
 def _is_retryable(msg: str) -> bool:
@@ -142,26 +154,49 @@ async def _backoff(attempt: int) -> None:
     await asyncio.sleep(wait)
 
 
+def _build_contents(prompt: str, history_messages: list[dict[str, Any]] | None) -> str:
+    if not history_messages:
+        return prompt
+    lines = [
+        f"[{m.get('role', 'user')}] {m.get('content', '')}"
+        for m in history_messages
+    ]
+    lines.append(f"[user] {prompt}")
+    return "\n".join(lines)
+
+
 # ------------------------------------------------------------------ wrapper LLM
 async def gemini_llm_model(prompt: str, system_prompt: str = "", **kwargs: Any) -> str:
     """LLM function untuk LightRAG (gemini-3.5-flash-lite) dengan backoff 429/503."""
+    contents = _build_contents(prompt, kwargs.get("history_messages"))
+    resp_fmt = kwargs.get("response_format")
+    mime = "application/json" if isinstance(resp_fmt, dict) and resp_fmt.get("type") in ("json_object", "json_schema") else None
+    cfg_kwargs: dict[str, Any] = {
+        "temperature": 0.1,
+        "max_output_tokens": 8192,
+        "system_instruction": system_prompt or None,
+    }
+    if mime:
+        cfg_kwargs["response_mime_type"] = mime
+
     for attempt in range(1, MAX_RETRIES + 1):
         key = next_key()
         client = get_client(key)
-        async with _llm_lock:
-            elapsed = time.time() - _llm_last[0]
-            if elapsed < LLM_MIN_INTERVAL:
-                await asyncio.sleep(LLM_MIN_INTERVAL - elapsed)
-            _llm_last[0] = time.time()
+        async with _get_lock(_llm_locks):
+            now = time.time()
+            wait_key = LLM_MIN_INTERVAL - (now - _llm_last_by_key.get(key, 0.0))
+            wait_global = LLM_GLOBAL_GAP - (now - _llm_global_last[0])
+            wait = max(wait_key, wait_global, 0.0)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            ts = time.time()
+            _llm_last_by_key[key] = ts
+            _llm_global_last[0] = ts
         try:
             resp = await client.aio.models.generate_content(
                 model=LLM_MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.1,
-                    max_output_tokens=8192,
-                    system_instruction=system_prompt or None,
-                ),
+                contents=contents,
+                config=types.GenerateContentConfig(**cfg_kwargs),
             )
             text = (getattr(resp, "text", "") or "").strip()
             if text:
@@ -233,6 +268,11 @@ ENTITY_TYPES_GUIDANCE = """Classify each entity using one of the following types
 - Indikator_DJSN: Indikator kinerja/capaian laporan monitoring JKN (persentase, realisasi, target, skor)
 - Periode_Wilayah: Rentang waktu (bulan/kuartal/tahun) atau wilayah/regional administratif"""
 
+# CATATAN AUDIT 17 Des 2026:
+# - Gunakan lewat QueryParam(mode=..., user_prompt=STRICT_GROUNDING_PROMPT), JANGAN
+#   lewat parameter system_prompt= (yang menimpa {context_data}/{content_data} bawaan).
+# - Aturan #4: hal 32-81 Permenkes yang sudah diindeks ternyata memuat Special CMG
+#   Regional 2-5; penyesuaian kebijakan aturan #4 menunggu arahan mentor.
 STRICT_GROUNDING_PROMPT = """Anda adalah analis data korpus regulasi BPJS Kesehatan/DJSN.
 
 ATURAN KETAT:

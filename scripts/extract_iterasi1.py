@@ -383,21 +383,6 @@ def vlm_cache_key(data, provider, model):
     return hashlib.sha256((provider + "|" + model + "|").encode("utf-8") + data).hexdigest()
 
 
-def _http_post_json(url, headers, payload, timeout=240):
-    body = json.dumps(payload).encode("utf-8")
-    try:
-        import httpx
-        with httpx.Client(timeout=timeout) as cli:
-            resp = cli.post(url, headers=headers, content=body)
-            resp.raise_for_status()
-            return resp.json()
-    except ImportError:
-        import urllib.request
-        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-
 def _http_post_stream_text(url, headers, payload, timeout=300):
     """POST streaming (SSE) ke endpoint OpenAI-compatible; kumpulkan potongan teks.
     Streaming membuat panggilan tetap 'hidup' selama model menyusun jawaban."""
@@ -405,60 +390,45 @@ def _http_post_stream_text(url, headers, payload, timeout=300):
     body = _json.dumps(payload).encode("utf-8")
     potongan = []
     alasan = []
+
+    def _consume_line(line):
+        if not line or not line.startswith("data:"):
+            return False
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return True
+        try:
+            js = _json.loads(data)
+        except Exception:
+            return False
+        for ch in (js.get("choices") or []):
+            delta = ch.get("delta") or {}
+            isi = delta.get("content")
+            al = delta.get("reasoning_content") or delta.get("reasoning")
+            if isi:
+                potongan.append(isi)
+            if al:
+                alasan.append(al)
+        return False
+
     try:
         import httpx
         with httpx.Client(timeout=timeout) as cli:
             with cli.stream("POST", url, headers=headers, content=body) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
+                    if _consume_line(line):
                         break
-                    try:
-                        js = _json.loads(data)
-                    except Exception:
-                        continue
-                    for ch in (js.get("choices") or []):
-                        delta = ch.get("delta") or {}
-                        isi = delta.get("content")
-                        al = delta.get("reasoning_content") or delta.get("reasoning")
-                        if isi:
-                            potongan.append(isi)
-                        if al:
-                            alasan.append(al)
-        utama = "".join(potongan)
-        if utama.strip():
-            return utama
-        return "".join(alasan)
     except ImportError:
         import urllib.request
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             for raw in resp:
-                line = raw.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
+                if _consume_line(raw.decode("utf-8", "replace").strip()):
                     break
-                try:
-                    js = _json.loads(data)
-                except Exception:
-                    continue
-                for ch in (js.get("choices") or []):
-                    delta = ch.get("delta") or {}
-                    isi = delta.get("content")
-                    al = delta.get("reasoning_content") or delta.get("reasoning")
-                    if isi:
-                        potongan.append(isi)
-                    if al:
-                        alasan.append(al)
-        utama = "".join(potongan)
-        if utama.strip():
-            return utama
-        return "".join(alasan)
+
+    utama = "".join(potongan)
+    return utama if utama.strip() else "".join(alasan)
 
 
 def _kecilkan_gambar(data, max_sisi=1568):
@@ -575,6 +545,7 @@ def extract_document(converter, pdf_path, page_range, doc_slug, doc_name, rows_p
             except Exception as e:
                 log("[warn] client VLM tidak terbentuk: " + str(e))
     n_item = 0
+    just_closed_block = False
     for item, level in iter_items(doc):
         n_item += 1
         if n_item % 25 == 0:
@@ -590,12 +561,14 @@ def extract_document(converter, pdf_path, page_range, doc_slug, doc_name, rows_p
                 img = None
             if img is None:
                 md.append(CHUNK_BOUNDARY + NL + "<!-- FIGURE halaman " + str(page_no) + " (crop gagal diekstrak) -->")
+                just_closed_block = True
                 continue
             fig_name = doc_slug + "_p" + str(page_no).zfill(3) + "_" + hashlib.sha256(img.tobytes()).hexdigest()[:10] + ".png"
             try:
                 img.save(FIGDIR / fig_name)
             except Exception as e:
                 md.append(CHUNK_BOUNDARY + NL + "<!-- FIGURE halaman " + str(page_no) + " (simpan crop gagal: " + str(e)[:80] + ") -->")
+                just_closed_block = True
                 continue
             desc = ""
             cached = False
@@ -637,6 +610,7 @@ def extract_document(converter, pdf_path, page_range, doc_slug, doc_name, rows_p
             else:
                 md.append(CHUNK_BOUNDARY + NL + "<!-- FIGURE " + fig_name + " | halaman " + str(page_no) + " | deskripsi VLM tidak tersedia -->")
             last_caption = ""
+            just_closed_block = True
         elif lab in TABLE_LABELS:
             stats["tabel"] += 1
             caption = last_caption
@@ -647,6 +621,7 @@ def extract_document(converter, pdf_path, page_range, doc_slug, doc_name, rows_p
             for c in chunks:
                 stats["chunk_tabel"] += 1
                 md.append(CHUNK_BOUNDARY + NL + c)
+            just_closed_block = True
         else:
             try:
                 t = (item.text or "").strip()
@@ -655,7 +630,11 @@ def extract_document(converter, pdf_path, page_range, doc_slug, doc_name, rows_p
             if not t:
                 continue
             stats["teks"] += 1
-            md.append(t)
+            if just_closed_block:
+                md.append(CHUNK_BOUNDARY + NL + t)
+                just_closed_block = False
+            else:
+                md.append(t)
             if lab == CAPTION_LABEL:
                 last_caption = t
     dt = round(time.time() - t0, 1)

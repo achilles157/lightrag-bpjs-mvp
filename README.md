@@ -36,7 +36,7 @@ MVP sistem **LightRAG** untuk korpus regulasi & laporan **BPJS Kesehatan / DJSN*
 | `scripts/benchmark_vlm.py`, `scripts/probe_vlm_model.py` | Uji banding kualitas & latency model VLM |
 | `data/processed/` | Output Tahap 4 (markdown bersih, `batch_manifest.json`, `figures/`) - terisi saat pipeline dijalankan |
 | `data/raw/` | Salinan dokumen PDF mentah (bila diperlukan) |
-| `rag_storage/` | Working dir LightRAG (graph NetworkX + KV/Vector lokal) - terisi mulai Tahap 5 |
+| `rag_storage/` | Working dir LightRAG: graf NetworkX (`.graphml`) + anchor konfigurasi (KV/Vector/DocStatus disimpan di PostgreSQL) - terisi mulai Tahap 5 |
 
 ## Setup (urutan)
 
@@ -64,7 +64,7 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt              # inti LightRAG (wajib)
-pip install "lightrag-hku[api]==1.5.8"   # hanya bila ingin WebUI :9621 (fastapi/uvicorn)
+pip install "lightrag-hku[api]==1.5.8"   # hanya bila ingin WebUI :9621 (atau pasang manual: fastapi uvicorn python-multipart pyjwt bcrypt aiofiles)
 pip install torch --index-url https://download.pytorch.org/whl/cpu   # hemat ~2 GB: versi CPU
 pip install -r requirements-extraction.txt  # khusus pipeline ekstraksi Tahap 4
 ```
@@ -90,10 +90,10 @@ python scripts/extract_iterasi1.py run       # batch penuh sesuai cakupan Iteras
 - **Tahap 4** (ekstraksi & preprocessing korpus Iterasi 1): SELESAI - 7/8 dokumen `EXTRACTED`
   + Permenkes 3/2023 `PARTIAL_EXTRACTED` (81/721 halaman; sisa dicatat `QUEUED_NEXT_BATCH`).
 - **Tahap 5** (indexing LightRAG Iterasi 1): SELESAI - **9/9 dokumen PROCESSED** (37 menit, runtime 17 Des 2026),
-  graf NetworkX 1.329 node / 1.397 edge, semua vektor 1536d, 0 baris `dup-*`. Verifikasi query & statistik:
-  `DOKUMENTASI/LAPORAN_VERIFIKASI_TAHAP_5_2026-12-17.md`.
-  Catatan: query naratif hybrid/mix masih sering menolak tarif eksak (entitas tarif ter-retrieve namun terpotong pada
-  batas konteks) -> dilaporkan ke lead/mentor, belum diubah tanpa persetujuan.
+  graf NetworkX 1.329 node / 1.397 edge, semua vektor 1536d, 0 baris `dup-*`.
+  Catatan audit 17 Des: penolakan query di `verify_tahap5.py` sebelumnya disebabkan oleh parameter `system_prompt=STRICT_GROUNDING_PROMPT`
+  yang menimpa placeholder `{context_data}`/`{content_data}`; sudah diperbaiki ke `QueryParam(..., user_prompt=STRICT_GROUNDING_PROMPT)`
+  (menunggu verifikasi ulang setelah Docker dinyalakan). Verifikasi sebelumnya: `DOKUMENTASI/LAPORAN_VERIFIKASI_TAHAP_5_2026-12-17.md`.
 
 ---
 

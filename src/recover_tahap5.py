@@ -112,4 +112,5 @@ def durations_str(s: float) -> str:
     return f"{s:.1f}s ({s / 60:.1f} menit)"
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

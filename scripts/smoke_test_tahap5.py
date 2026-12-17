@@ -8,19 +8,20 @@ Target verifikasi (menurut handoff lead):
 - file .graphml terbentuk di rag_storage/
 """
 import asyncio
+import hashlib
+import sys
 import time
 from pathlib import Path
 
 import psycopg2
 
-sys_path = str(Path(__file__).resolve().parent.parent)
-import sys
-if sys_path not in sys.path:
-    sys.path.insert(0, sys_path)
+BASE = Path(__file__).resolve().parent.parent
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
 
 from src.rag_engine import CHUNK_BOUNDARY, create_rag, pg_conn_kwargs
 
-DOC = Path("data/processed/peraturan-bpjs-kesehatan-no-1-tahun-2024.md")
+DOC = BASE / "data" / "processed" / "peraturan-bpjs-kesehatan-no-1-tahun-2024.md"
 
 
 async def main() -> None:
@@ -33,10 +34,12 @@ async def main() -> None:
     await rag.initialize_storages()
     try:
         t0 = time.time()
+        doc_id = "doc-" + hashlib.md5(DOC.name.encode("utf-8")).hexdigest()
         await rag.ainsert(
             text,
             split_by_character=CHUNK_BOUNDARY,
             split_by_character_only=False,
+            ids=[doc_id],
             file_paths=[str(DOC)],
         )
         dt = time.time() - t0
@@ -65,9 +68,10 @@ async def main() -> None:
             print(f"    {t}: kolom {col[0]} -> dimensi vektor = {dim[0] if dim else '(belum ada baris)'}")
     conn.close()
 
-    graphs = sorted(Path("rag_storage").glob("*.graphml"))
+    graphs = sorted((BASE / "rag_storage").glob("*.graphml"))
     print(f"[4] File .graphml di rag_storage/: {[g.name for g in graphs] or '(belum ada)'}")
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
 
