@@ -26,6 +26,7 @@ rag_storage/*
 # ===== Log & file sementara =====  
 *.log
 tmp/
+data-gym-cache/
 *.tmp
 
 # Dokumentasi & scratch torch (tetap di workspace, tidak di repo)
