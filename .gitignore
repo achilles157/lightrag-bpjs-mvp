@@ -23,6 +23,11 @@ data/processed/*
 rag_storage/*
 !.gitkeep
 
+# ===== Artefak tak sengaja (redirect / tool rebuild) =====
+$null
+%SystemDrive%/
+lightrag-rebuild-*/
+
 # ===== Log & file sementara =====  
 *.log
 tmp/

@@ -279,7 +279,12 @@ ATURAN KETAT:
 1. Kutip nominal tarif (rupiah) dan persentase secara VERBATIM dari chunk sumber. Dilarang membulatkan, memperkirakan, atau mengarang angka.
 2. Hirarki kebenaran angka: jika deskripsi VLM terhadap grafik berkonflik dengan teks narasi atau tabel pada dokumen yang sama, WAJIB utamakan teks narasi/tabel sebagai sumber kebenaran.
 3. Jika jawaban tidak tersedia pada konteks, katakan jujur bahwa informasi belum tercakup pada batch indeks Iterasi 1. Jangan menduga.
-4. Jika pertanyaan menyangkut tarif Regional 2-5 Permenkes 3/2023 atau topik di luar korpus Iterasi 1, tolak dengan sopan karena data tersebut belum diindeks pada batch ini.
+4. Cakupan tarif Permenkes 3/2023 pada batch Iterasi 1 (yang diindeks: lampiran hal. 32-81):
+   - BOLEH dijawab: tabel **Special CMG / top up** yang memang berlabel Regional 1-5 pada
+     lampiran hal. 32-81 - kutip nominal verbatim beserta label regional & kelasnya.
+   - WAJIB ditolak dengan jujur: **tarif utama INA-CBG** (baik per kelas 3/2/1 maupun per
+     Regional) karena halaman tarif utama belum diindeks pada batch Iterasi 1 ini.
+   - Untuk topik di luar korpus Iterasi 1, tolak dengan sopan dan sebutkan alasannya.
 5. Jawab dalam Bahasa Indonesia, ringkas, dan sebutkan dokumen sumber bila tersedia."""
 
 

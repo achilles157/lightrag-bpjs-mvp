@@ -11,7 +11,7 @@ Alur:
                      <!-- CHUNK_BOUNDARY --> supaya Tahap 5 tidak perlu
                      memotong ulang header tabel)
   - PICTURE/CHART -> HANYA blok grafik yang di-crop (bukan seluruh halaman)
-                     -> VLM (Gemini atau NVIDIA/Qwen;atur VLM_PROVIDER di .env)
+                     -> VLM Gemini (VLM_MODEL / VLM_MODEL_FALLBACK di .env)
                         dengan prompt terstruktur
                         + exponential backoff 429/503 + cache per hash gambar
                         -> deskripsi disisipkan kembali di posisi aslinya
@@ -383,54 +383,6 @@ def vlm_cache_key(data, provider, model):
     return hashlib.sha256((provider + "|" + model + "|").encode("utf-8") + data).hexdigest()
 
 
-def _http_post_stream_text(url, headers, payload, timeout=300):
-    """POST streaming (SSE) ke endpoint OpenAI-compatible; kumpulkan potongan teks.
-    Streaming membuat panggilan tetap 'hidup' selama model menyusun jawaban."""
-    import json as _json
-    body = _json.dumps(payload).encode("utf-8")
-    potongan = []
-    alasan = []
-
-    def _consume_line(line):
-        if not line or not line.startswith("data:"):
-            return False
-        data = line[5:].strip()
-        if data == "[DONE]":
-            return True
-        try:
-            js = _json.loads(data)
-        except Exception:
-            return False
-        for ch in (js.get("choices") or []):
-            delta = ch.get("delta") or {}
-            isi = delta.get("content")
-            al = delta.get("reasoning_content") or delta.get("reasoning")
-            if isi:
-                potongan.append(isi)
-            if al:
-                alasan.append(al)
-        return False
-
-    try:
-        import httpx
-        with httpx.Client(timeout=timeout) as cli:
-            with cli.stream("POST", url, headers=headers, content=body) as resp:
-                resp.raise_for_status()
-                for line in resp.iter_lines():
-                    if _consume_line(line):
-                        break
-    except ImportError:
-        import urllib.request
-        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            for raw in resp:
-                if _consume_line(raw.decode("utf-8", "replace").strip()):
-                    break
-
-    utama = "".join(potongan)
-    return utama if utama.strip() else "".join(alasan)
-
-
 def _kecilkan_gambar(data, max_sisi=1568):
     """Perkecil crop sebelum dikirim ke API (payload ringan -> inferensi cepat,
     risiko timeout turun). Kalau gagal, gambar asli dipakai."""
@@ -449,58 +401,6 @@ def _kecilkan_gambar(data, max_sisi=1568):
         return buf.getvalue()
     except Exception:
         return data
-
-def nvidia_vlm_describe(png_path, page_no, context_text, model, max_attempts=6):
-    """Deskripsi gambar via NVIDIA build API (OpenAI-compatible; model Qwen dll.).
-    Key & endpoint dari .env: NVIDIA_API_KEY, NVIDIA_BASE_URL."""
-    data = Path(png_path).read_bytes()
-    h = vlm_cache_key(data, "nvidia", model)
-    cache_file = CACHEDIR / (h + ".json")
-    if cache_file.exists():
-        try:
-            t = json.loads(cache_file.read_text(encoding="utf-8")).get("text", "")
-            if t:
-                return t, True
-        except Exception:
-            pass
-    api_key = os.getenv("NVIDIA_API_KEY", "").strip()
-    if not api_key:
-        log("  [nvidia-vlm] NVIDIA_API_KEY kosong di .env")
-        return "", False
-    import base64
-    b64 = base64.b64encode(_kecilkan_gambar(data)).decode("ascii")
-    base_url = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/")
-    url = base_url + "/chat/completions"
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": [
-            {"type": "text", "text": vlm_prompt(context_text, page_no)},
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64}},
-        ]}],
-        "temperature": 0.1,
-        "max_tokens": 16384,
-        "stream": False,
-    }
-    headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json", "Accept": "application/json"}
-    for attempt in range(1, max_attempts + 1):
-        try:
-            payload["stream"] = True
-            text = _http_post_stream_text(url, headers, payload).strip()
-            if not text:
-                raise RuntimeError("respons streaming kosong")
-            cache_file.write_text(json.dumps({"hash": h, "provider": "nvidia", "model": model, "page": page_no, "text": text, "at": now()}, ensure_ascii=False, indent=2), encoding="utf-8")
-            return text, False
-        except Exception as e:
-            last_err = type(e).__name__ + ": " + str(e)[:200]
-            retryable = ("429" in last_err) or ("503" in last_err) or ("UNAVAILABLE" in last_err) or ("timeout" in last_err.lower()) or ("timed out" in last_err.lower())
-            if (not retryable) or attempt == max_attempts:
-                log("  [nvidia-vlm-gagal] " + last_err)
-                return "", False
-            wait = min(2 ** attempt * 2 + random.randint(1, 4), 60)
-            log("  [nvidia-vlm-retry " + str(attempt) + "/" + str(max_attempts) + "] tunggu " + str(wait) + "s - " + last_err[:90])
-            time.sleep(wait)
-    return "", False
-
 
 def doc_header_block(pdf_name, page_range, vlm_model, rows_per_chunk):
     if page_range:
@@ -532,18 +432,12 @@ def extract_document(converter, pdf_path, page_range, doc_slug, doc_name, rows_p
     md = [doc_header_block(doc_name, page_range, vlm_model, rows_per_chunk)]
     last_caption = ""
     client = None
-    provider = (os.getenv("VLM_PROVIDER", "") or "gemini").strip().lower()
+    # Jalur VLM NVIDIA resmi dipensiunkan (keputusan lead 17 Des 2026): VLM = Gemini.
     if use_vlm:
-        if provider == "nvidia":
-            if os.getenv("NVIDIA_API_KEY", "").strip():
-                client = "nvidia"
-            else:
-                log("[warn] VLM_PROVIDER=nvidia tetapi NVIDIA_API_KEY masih kosong di .env")
-        else:
-            try:
-                client = genai_client()
-            except Exception as e:
-                log("[warn] client VLM tidak terbentuk: " + str(e))
+        try:
+            client = genai_client()
+        except Exception as e:
+            log("[warn] client VLM tidak terbentuk: " + str(e))
     n_item = 0
     just_closed_block = False
     for item, level in iter_items(doc):
@@ -583,13 +477,10 @@ def extract_document(converter, pdf_path, page_range, doc_slug, doc_name, rows_p
             except Exception:
                 ukuran_kb = "?"
             log("  [vlm] hal " + str(page_no) + " -> kirim " + fig_name + " (" + str(ukuran_kb) + " KB) ke " + ", ".join(daftar_model) + " ...")
-            if client == "nvidia" or client is not None:
+            if client is not None:
                 for idx, m in enumerate(daftar_model):
                     attempts = 3 if idx == 0 else 4
-                    if client == "nvidia":
-                        d, c = nvidia_vlm_describe(FIGDIR / fig_name, page_no, doc_name, m, attempts)
-                    else:
-                        d, c = vlm_describe(client, FIGDIR / fig_name, page_no, doc_name, m, attempts)
+                    d, c = vlm_describe(client, FIGDIR / fig_name, page_no, doc_name, m, attempts)
                     if d:
                         desc = d
                         cached = c
